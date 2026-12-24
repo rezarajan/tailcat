@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1022,6 +1023,52 @@ func TestServerRejectsNegativeUDPIdleTimeout(t *testing.T) {
 	s := &Server{UDPIdleTimeout: -time.Second}
 	if err := s.Start(); err == nil {
 		t.Fatal("Server.Start succeeded with a negative UDP idle timeout")
+	}
+}
+
+// With TS_DEBUG_ADDR set, a server logs its address, which holds its
+// pre-shared key, to its own Logf and not to the standard logger.
+func TestDebugAddrLogsToServerLogf(t *testing.T) {
+	tstest.Replace(t, &debugAddr, true)
+	var std bytes.Buffer
+	stdWas := log.Writer()
+	log.SetOutput(&std)
+	t.Cleanup(func() { log.SetOutput(stdWas) })
+
+	var psk PresharedKey
+	for i := range psk {
+		psk[i] = 0xa5
+	}
+	lb := newLocoBackend(key.NewNode(), psk)
+	lb.dm = &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
+		1: {RegionID: 1, Nodes: []*tailcfg.DERPNode{{Name: "1a", RegionID: 1, HostName: "derp.example"}}},
+	}}
+	var got []string
+	lb.logf = func(format string, args ...any) {
+		got = append(got, fmt.Sprintf(format, args...))
+	}
+
+	addr := lb.tailcatAddr()
+
+	if len(got) != 3 {
+		t.Errorf("server Logf got %d lines; want 3", len(got))
+	}
+	if !strings.Contains(strings.Join(got, "\n"), fmt.Sprintf("%x", psk[:])) {
+		t.Errorf("server Logf lines lack the address bytes")
+	}
+	if std.Len() != 0 {
+		t.Errorf("standard logger got %d bytes; want none", std.Len())
+	}
+
+	ci, err := ParseAddr(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ci.Addr(); got != addr {
+		t.Errorf("ConnInfo.Addr = %q; want the server's address %q", got, addr)
+	}
+	if std.Len() == 0 {
+		t.Errorf("ConnInfo.Addr logged nothing; it has no logger but the standard one")
 	}
 }
 

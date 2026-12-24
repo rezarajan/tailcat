@@ -1086,6 +1086,10 @@ func newLocoBackend(priv key.NodePrivate, psk PresharedKey) *locoBackend {
 	return lb
 }
 
+// debugAddr is whether to log tailcat addresses as they are built. An
+// address holds the pre-shared key, so a server logs its own address
+// only to its Logf. [ConnInfo.Addr] has no logger and uses the
+// standard one.
 var debugAddr = envknob.Bool("TS_DEBUG_ADDR")
 
 func (lb *locoBackend) tailcatAddr() Addr {
@@ -1103,10 +1107,13 @@ func (lb *locoBackend) tailcatAddr() Addr {
 	if len(lb.dm.Regions) == 0 {
 		panic("no regions in derpmap")
 	}
+	x := ci.marshalWire()
 	if debugAddr {
-		log.Printf("tailcat address: %v", logger.AsJSON(ci))
+		lb.logf("tailcat address: %v", logger.AsJSON(ci))
+		lb.logf("tailcat address: %q", x)
+		lb.logf("tailcat address: %x", x)
 	}
-	return ci.Addr()
+	return addrOfWire(x)
 }
 
 // Addr serializes the ConnInfo into a compact [Addr] string.
@@ -1116,6 +1123,22 @@ func (lb *locoBackend) tailcatAddr() Addr {
 // next to an explicit HostName) are zeroed before encoding to reduce
 // size; [ParseAddr] restores them.
 func (ci *ConnInfo) Addr() Addr {
+	x := ci.marshalWire()
+	if debugAddr {
+		log.Printf("tailcat address: %q", x)
+		log.Printf("tailcat address: %x", x)
+	}
+	return addrOfWire(x)
+}
+
+// addrOfWire returns the [Addr] for a ConnInfo's wire encoding.
+func addrOfWire(x []byte) Addr {
+	return "tc" + Addr(base64.RawURLEncoding.EncodeToString(x))
+}
+
+// marshalWire returns the CBOR wire encoding of ci, which is what an
+// [Addr] carries. It logs nothing.
+func (ci *ConnInfo) marshalWire() []byte {
 	w := &wireConnInfo{
 		ServerPublic: ci.ServerPublic,
 		RegionID:     ci.RegionID.Int64(),
@@ -1152,11 +1175,7 @@ func (ci *ConnInfo) Addr() Addr {
 	if err != nil {
 		panic(err)
 	}
-	if debugAddr {
-		log.Printf("tailcat address: %q", x)
-		log.Printf("tailcat address: %x", x)
-	}
-	return "tc" + Addr(base64.RawURLEncoding.EncodeToString(x))
+	return x
 }
 
 // Resolve returns a self-contained equivalent of a with the DERP
